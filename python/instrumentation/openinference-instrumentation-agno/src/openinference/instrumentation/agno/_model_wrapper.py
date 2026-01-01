@@ -182,6 +182,10 @@ def _output_value_and_mime_type(output: str) -> Iterator[Tuple[str, Any]]:
                 if tool_calls:  # Only include if not empty list
                     message["tool_calls"] = tool_calls
 
+            # Include reasoning_content if present (extended thinking)
+            if reasoning_content := output_data.get("reasoning_content"):
+                message["reasoning_content"] = reasoning_content
+
             messages.append(message)
             for i, message in enumerate(messages):
                 if role := _get_attr(message, "role"):
@@ -224,6 +228,8 @@ def _parse_model_output(output: Any) -> str:
                 result_dict["content"] = output.content
             if hasattr(output, "tool_calls"):
                 result_dict["tool_calls"] = output.tool_calls
+            if hasattr(output, "reasoning_content") and output.reasoning_content:
+                result_dict["reasoning_content"] = output.reasoning_content
 
             # Add response_usage if available
             if hasattr(output, "response_usage") and output.response_usage:
@@ -241,14 +247,19 @@ def _parse_model_output(output: Any) -> str:
 
 
 def _parse_model_output_stream(output: Any) -> Dict[str, Any]:
-    # Accumulate all content and tool calls across chunks
+    # Accumulate all content, reasoning content, and tool calls across chunks
     accumulated_content = ""
+    accumulated_reasoning = ""
     all_tool_calls: list[Dict[str, Any]] = []
 
     for chunk in output:
         # Accumulate content from this chunk
         if chunk.content:
             accumulated_content += chunk.content
+
+        # Accumulate reasoning_content from this chunk (extended thinking)
+        if hasattr(chunk, "reasoning_content") and chunk.reasoning_content:
+            accumulated_reasoning += chunk.reasoning_content
 
         # Collect tool calls from this chunk
         if chunk.tool_calls:
@@ -266,13 +277,16 @@ def _parse_model_output_stream(output: Any) -> Dict[str, Any]:
                         }
                     all_tool_calls.append(tool_call_dict)
 
-    # Create single message with accumulated content and all tool calls
+    # Create single message with accumulated content, reasoning, and all tool calls
     messages: list[Dict[str, Any]] = []
-    if accumulated_content or all_tool_calls:
+    if accumulated_content or all_tool_calls or accumulated_reasoning:
         result_dict: Dict[str, Any] = {"role": "assistant"}
 
         if accumulated_content:
             result_dict["content"] = accumulated_content
+
+        if accumulated_reasoning:
+            result_dict["reasoning_content"] = accumulated_reasoning
 
         if all_tool_calls:
             result_dict["tool_calls"] = all_tool_calls
